@@ -256,6 +256,9 @@ public class RosterController {
         } else if (ex.getCode().startsWith("ROSTER_ALREADY_ARCHIVED")) {
             status = HttpStatus.CONFLICT;
             log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
+        } else if (ex.getCode().startsWith("ROSTER_NOT_IN_DRAFT")) {
+            status = HttpStatus.CONFLICT;
+            log.warn("Domain error (conflict): {} - {}", ex.getCode(), ex.getMessage());
         } else {
             status = HttpStatus.BAD_REQUEST;
             log.error("Domain error (bad request): {} - {}", ex.getCode(), ex.getMessage());
