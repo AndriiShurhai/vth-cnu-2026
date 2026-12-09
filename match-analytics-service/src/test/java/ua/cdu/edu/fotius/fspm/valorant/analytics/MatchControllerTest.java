@@ -252,4 +252,18 @@ class MatchControllerTest {
         assertEquals(HttpStatus.OK, res.getStatus());
         assertNotNull(res.body());
     }
+
+    @Test
+    @DisplayName("GIVEN Observability health check WHEN GET /api/v1/health called THEN returns 200 OK with PostgreSQL UP")
+    void testHealthEndpointReturns200WithDbUp() {
+        var res = client.toBlocking().exchange(
+            HttpRequest.GET("/api/v1/health"),
+            ua.cdu.edu.fotius.fspm.valorant.analytics.infrastructure.rest.HealthController.HealthResponse.class
+        );
+        assertEquals(HttpStatus.OK, res.getStatus());
+        assertNotNull(res.body());
+        assertEquals("UP", res.body().status());
+        assertEquals("match-analytics-service", res.body().service());
+        assertEquals("UP", res.body().database());
+    }
 }

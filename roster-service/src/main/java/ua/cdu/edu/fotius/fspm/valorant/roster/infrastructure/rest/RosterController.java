@@ -9,6 +9,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 import io.micronaut.context.annotation.Property;
 import io.micronaut.core.annotation.Nullable;
+import io.micronaut.core.convert.exceptions.ConversionErrorException;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -20,9 +21,13 @@ import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Header;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.annotation.Put;
+import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.serde.annotation.Serdeable;
 import io.micronaut.validation.Validated;
+import io.micronaut.web.router.exceptions.UnsatisfiedRouteException;
 import jakarta.inject.Inject;
+import jakarta.validation.ConstraintViolation;
+import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -264,6 +269,41 @@ public class RosterController {
             log.error("Domain error (bad request): {} - {}", ex.getCode(), ex.getMessage());
         }
         return HttpResponse.status(status).body(new ErrorDto(ex.getCode(), ex.getMessage()));
+    }
+
+    @Error(exception = ConstraintViolationException.class)
+    public HttpResponse<ErrorDto> handleValidationError(HttpRequest<?> request, ConstraintViolationException ex) {
+        String message = ex.getConstraintViolations().stream()
+            .map(ConstraintViolation::getMessage)
+            .findFirst()
+            .orElse("Request validation failed");
+        log.warn("Validation error on {}: {}", request.getPath(), message);
+        return HttpResponse.badRequest(new ErrorDto("VALIDATION_ERROR", message));
+    }
+
+    @Error(exception = UnsatisfiedRouteException.class)
+    public HttpResponse<ErrorDto> handleUnsatisfiedRoute(HttpRequest<?> request, UnsatisfiedRouteException ex) {
+        log.warn("Missing required parameter/header on {}: {}", request.getPath(), ex.getMessage());
+        return HttpResponse.badRequest(new ErrorDto("BAD_REQUEST", "Missing required request parameter or header"));
+    }
+
+    @Error(exception = ConversionErrorException.class)
+    public HttpResponse<ErrorDto> handleConversionError(HttpRequest<?> request, ConversionErrorException ex) {
+        log.warn("Malformed request payload on {}", request.getPath());
+        return HttpResponse.badRequest(new ErrorDto("INVALID_PAYLOAD", "Malformed request payload"));
+    }
+
+    @Error(exception = HttpStatusException.class)
+    public HttpResponse<ErrorDto> handleHttpStatusError(HttpRequest<?> request, HttpStatusException ex) {
+        log.warn("HTTP error {} on {}: {}", ex.getStatus(), request.getPath(), ex.getMessage());
+        return HttpResponse.status(ex.getStatus())
+            .body(new ErrorDto("HTTP_" + ex.getStatus().getCode(), ex.getMessage()));
+    }
+
+    @Error(exception = Exception.class)
+    public HttpResponse<ErrorDto> handleUnexpectedError(HttpRequest<?> request, Exception ex) {
+        log.error("Unexpected internal error on {}", request.getPath(), ex);
+        return HttpResponse.serverError(new ErrorDto("INTERNAL_ERROR", "An unexpected internal error occurred"));
     }
 
     private RosterResponseDto toHalResponse(Roster roster, PlayerId viewerId) {

@@ -13,6 +13,24 @@ servers:
     description: Rank Calculator Service (Stateless Internal Engine)
 
 paths:
+  /api/v1/health:
+    get:
+      summary: Liveness and readiness health check (verifies PostgreSQL connectivity on stateful services)
+      tags: [Observability]
+      responses:
+        '200':
+          description: Service (and database, if applicable) is healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          description: Service or database connection is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
   /api/v1/auth/login:
     post:
       summary: Authenticate player and issue JWT token
@@ -138,6 +156,36 @@ paths:
       responses:
         '200':
           description: Captain transferred
+        '400':
+          description: Bad request - self-transfer or invalid request payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDto'
+        '401':
+          description: Unauthorized - missing or invalid Bearer token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDto'
+        '403':
+          description: Forbidden - caller is not the current roster captain
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDto'
+        '404':
+          description: Not found - roster or target member not found in roster
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDto'
+        '409':
+          description: Conflict - roster is LOCKED or ARCHIVED (not in DRAFT state)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDto'
 
   /api/v1/rosters/{id}/lock:
     post:
@@ -444,3 +492,30 @@ components:
           type: integer
         isAfk:
           type: boolean
+
+    HealthResponse:
+      type: object
+      required: [status, service, database]
+      properties:
+        status:
+          type: string
+          enum: [UP, DOWN]
+          example: UP
+        service:
+          type: string
+          example: roster-service
+        database:
+          type: string
+          enum: [UP, DOWN, STATELESS]
+          example: UP
+
+    ErrorDto:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          example: FORBIDDEN_NOT_CAPTAIN
+        message:
+          type: string
+          example: Only roster captain (p-001) can perform this action

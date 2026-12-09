@@ -46,4 +46,22 @@ class RankCalculatorBDDTest {
             assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
         }
     }
+
+    @Nested
+    @DisplayName("GIVEN Observability GET /api/v1/health endpoint")
+    class HealthEndpointTests {
+        @Test
+        @DisplayName("WHEN GET /api/v1/health is called THEN returns 200 OK with STATELESS database indicator")
+        void testHealthEndpointReturns200() {
+            var res = client.toBlocking().exchange(
+                HttpRequest.GET("/api/v1/health"),
+                ua.cdu.edu.fotius.fspm.valorant.rank.infrastructure.rest.HealthController.HealthResponse.class
+            );
+            assertEquals(HttpStatus.OK, res.getStatus());
+            assertNotNull(res.body());
+            assertEquals("UP", res.body().status());
+            assertEquals("rank-calculator-service", res.body().service());
+            assertEquals("STATELESS", res.body().database());
+        }
+    }
 }
