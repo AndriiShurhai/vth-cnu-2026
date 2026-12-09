@@ -15,6 +15,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
+import java.util.Arrays;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -41,8 +43,9 @@ class MatchControllerTest {
     }
 
     @Test
-    @DisplayName("GIVEN match submission WHEN posted THEN calls RankCalculator and persists to DB")
+    @DisplayName("GIVEN match submission WHEN posted THEN calls RankCalculator, archives roster, and persists to DB")
     void testMatchSubmissionWithMockedInterService() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
         Mockito.when(rankCalculatorClient.calculateRating(any()))
                 .thenReturn(new RankCalculatorClient.RankCalculationResponse(25, "PROMOTED"));
         Mockito.when(rosterServiceClient.getRoster(anyString(), anyString()))
@@ -51,13 +54,14 @@ class MatchControllerTest {
         var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", "Ascent", true, 5, 22, 12, 5, 310,
                 false);
         var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
-            .header("Authorization", "Bearer jwt-token-for-ProGamer#EUW");
+            .header("Authorization", token);
         var res = client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class);
 
         assertEquals(HttpStatus.OK, res.getStatus());
         assertNotNull(res.body());
         assertEquals(25, res.body().deltaRR());
         assertEquals("PROMOTED", res.body().tierStatus());
+        Mockito.verify(rosterServiceClient).archiveRoster("r-101", token);
     }
 
     @Test
@@ -146,7 +150,50 @@ class MatchControllerTest {
     }
 
     @Test
-    @DisplayName("GIVEN match submission WHEN posted THEN persists to DB and returns response")
+    @DisplayName("GIVEN DB persistence fails WHEN match submitted THEN compensates with unarchiveRoster and returns 500")
+    void testMatchSubmissionDbFailureCompensatesWithUnarchive() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(20, "MAINTAINED"));
+        Mockito.when(rosterServiceClient.getRoster(anyString(), anyString()))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-101", "p-001", "Ascent", "LOCKED", null, null));
+
+        // Exceeds VARCHAR(30) on matches.map_name to trigger real DB persistence failure
+        String oversizedMapName = "A".repeat(40);
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", oversizedMapName, true, 5, 22, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", token);
+        var ex = assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, ex.getStatus());
+        Mockito.verify(rosterServiceClient).archiveRoster("r-101", token);
+        Mockito.verify(rosterServiceClient).unarchiveRoster("r-101", token);
+    }
+
+    @Test
+    @DisplayName("GIVEN invalid Match domain fields WHEN match submitted THEN returns 400 without archiving roster")
+    void testMatchSubmissionInvalidDomainFieldDoesNotArchiveRoster() {
+        String token = "Bearer jwt-token-for-ProGamer#EUW";
+        Mockito.when(rankCalculatorClient.calculateRating(any()))
+                .thenReturn(new RankCalculatorClient.RankCalculationResponse(20, "MAINTAINED"));
+        Mockito.when(rosterServiceClient.getRoster(anyString(), anyString()))
+                .thenReturn(new RosterServiceClient.RosterResponse("r-101", "p-001", "Ascent", "LOCKED", null, null));
+
+        var reqPayload = new MatchController.MatchSubmissionRequest("r-101", "p-001", "   ", true, 5, 22, 12, 5, 310,
+                false);
+        var req = HttpRequest.POST("/api/v1/matches/submit", reqPayload)
+            .header("Authorization", token);
+        var ex = assertThrows(HttpClientResponseException.class,
+                () -> client.toBlocking().exchange(req, MatchController.MatchSubmissionResponse.class));
+
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatus());
+        Mockito.verify(rosterServiceClient, Mockito.never()).archiveRoster(anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("GIVEN match submission WHEN posted THEN persists to DB and appears in player history")
     void testMatchSubmissionPersistsToDb() {
         Mockito.when(rankCalculatorClient.calculateRating(any()))
                 .thenReturn(new RankCalculatorClient.RankCalculationResponse(20, "MAINTAINED"));
@@ -161,8 +208,23 @@ class MatchControllerTest {
 
         assertEquals(HttpStatus.OK, res.getStatus());
         assertNotNull(res.body());
+        String matchId = res.body().matchId();
         assertEquals(20, res.body().deltaRR());
         assertEquals("MAINTAINED", res.body().tierStatus());
+
+        var historyRes = client.toBlocking().exchange(
+            HttpRequest.GET("/api/v1/matches/history/p-001"),
+            MatchController.MatchHistoryItemDto[].class
+        );
+        assertEquals(HttpStatus.OK, historyRes.getStatus());
+        assertNotNull(historyRes.body());
+        assertTrue(Arrays.stream(historyRes.body()).anyMatch(item ->
+            matchId.equals(item.matchId())
+                && "Ascent".equals(item.mapName())
+                && "WIN".equals(item.result())
+                && item.deltaRR() == 20
+                && "MAINTAINED".equals(item.tierStatus())
+        ));
     }
 
     @Test
